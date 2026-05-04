@@ -1,0 +1,80 @@
+version: 1
+
+# ═══════════════════════════════════════════════════════
+# FINAL REVIEW WORKFLOW
+# ═══════════════════════════════════════════════════════
+#
+# Standalone workflow for triggering a final review outside
+# the full pipeline (e.g., for incremental reviews or re-reviews).
+
+workflow:
+  name: final_review
+  description: >
+    Aggregates all outputs and presents a structured review package
+    for human approval. Can be run standalone or as part of full_pipeline.
+
+  inputs:
+    plan: object
+    architecture: object
+    phase_results: object     # { PHASE-001: { backend, frontend, qa, security }, ... }
+    qa_reports: list
+    security_reports: list
+    deployment_config: object
+    kanban_board: object
+
+  outputs:
+    review_package: object
+    human_decision: object
+
+  steps:
+
+    # ─── Step 1: Compile review package ───
+    - id: compile_review
+      agent: human_review
+      input: |
+        Plan: {{input.plan}}
+        Architecture: {{input.architecture}}
+        Phase Results: {{input.phase_results}}
+        QA Reports: {{input.qa_reports}}
+        Security Reports: {{input.security_reports}}
+        Deployment Config: {{input.deployment_config}}
+        Kanban Board: {{input.kanban_board}}
+      output: review_package
+
+    # ─── Step 2: Human approval gate ───
+    - id: human_approval
+      type: approval_gate
+      approval_required: true
+      present_to_human:
+        review_package: "{{steps.compile_review.output}}"
+        message: |
+          ## 🚀 Final Review — GO/NO-GO Decision
+
+          ### Quick Summary
+          - **Phases**: {{steps.compile_review.output.phases_completed}} completed
+          - **Tests**: {{steps.compile_review.output.total_tests}} total
+          - **Critical Bugs**: {{steps.compile_review.output.critical_bugs_remaining}}
+          - **Security**: {{steps.compile_review.output.critical_security_findings}} critical findings
+          - **Recommendation**: {{steps.compile_review.output.recommendation}}
+
+          ### Full Review
+          See the attached review package for complete details.
+
+          ### Actions
+          - ✅ **APPROVE** — Ready for deployment
+          - ⚠️ **APPROVE WITH CONDITIONS** — Deploy but track remediation items
+          - ❌ **REJECT** — Provide feedback, must fix before re-review
+      output: human_decision
+
+    # ─── Step 3: Handle rejection feedback ───
+    - id: rejection_notes
+      condition: "{{steps.human_approval.output.action}} == 'reject'"
+      action: write_memory
+      store: decisions_log
+      data:
+        phase: final_review
+        artifact: review
+        title: "Final review REJECTED"
+        context: "{{steps.human_approval.output.feedback}}"
+        decision: "Must address feedback before re-submission"
+        run_id: "{{run.id}}"

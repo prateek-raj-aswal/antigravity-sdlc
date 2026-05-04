@@ -58,8 +58,9 @@ memory:
         how: read to check if current artifact contradicts past decisions
 
     written_by:
-      - workflow: idea_to_prd → log_prd_decisions
-      - workflow: prd_to_design → log_design_decisions
+      - workflow: planning/idea_to_plan → log_planning_decisions
+      - workflow: execution/full_pipeline → log_architecture
+      - workflow: review/final_review → rejection_notes
 
   # ─────────────────────────────────────────────
   # 2. BUG HISTORY
@@ -104,7 +105,7 @@ memory:
         how: check if previously reported bugs have been addressed
 
     written_by:
-      - workflow: test_system → log_bugs
+      - workflow: execution/phase_execution → log_bugs (per phase, during QA iteration)
 
   # ─────────────────────────────────────────────
   # 3. REUSABLE PATTERNS
@@ -149,7 +150,7 @@ memory:
 
     written_by:
       - manual: curated by engineers after successful runs
-      - automated: extracted from backend_final/frontend_final when review verdict is PASS
+      - automated: execution/phase_execution → extract_patterns (when QA passes with no critical bugs)
 
     seed_patterns:
       - name: "JWT Authentication"
@@ -223,7 +224,8 @@ memory:
         how: read for general project awareness
 
     written_by:
-      - workflow: full_pipeline (at end of each successful run)
+      - workflow: planning/idea_to_plan → update_project_context
+      - workflow: execution/full_pipeline → update_context
 
   # ─────────────────────────────────────────────
   # 5. SECURITY FINDINGS

@@ -1,0 +1,297 @@
+version: 1
+
+# ═══════════════════════════════════════════════════════
+# PHASE EXECUTION WORKFLOW
+# ═══════════════════════════════════════════════════════
+#
+# Executes a SINGLE phase (vertical slice) autonomously.
+# No human intervention during execution.
+#
+# Flow:
+#   1. Extract artifacts (artifact_parser)
+#   2. Generate DB migrations (database)
+#   3. PARALLEL: backend + frontend + qa_test_plan
+#   4. Review code
+#   5. QA iteration loop (repeat until no critical bugs)
+#   6. Security scan
+#   7. Update kanban
+#
+# This workflow is called N times by the full_pipeline — once per phase.
+
+workflow:
+  name: phase_execution
+  description: >
+    Executes a single phase autonomously. Includes design, implementation,
+    QA iteration loop, and security scan. No human gates.
+  mode: autonomous
+
+  inputs:
+    phase: object             # Phase definition from the plan
+    design: object            # Architect's design for this phase
+    kanban_board: object      # Current kanban board state
+    parsed_contracts: object  # Optional: pre-parsed contracts (if available)
+
+  outputs:
+    backend_final: object     # Production-ready backend code
+    frontend_final: object    # Production-ready frontend code
+    qa_report: object         # Final QA report (after iteration)
+    security_report: object   # Security scan results
+    kanban_board: object      # Updated kanban board
+    migrations: object        # DB migration scripts
+
+  steps:
+
+    # ─── Step 1: Parse artifact contracts ───
+    - id: parse_artifacts
+      agent: artifact_parser
+      condition: "{{input.parsed_contracts}} == null"
+      input: |
+        Raw Design: {{input.design}}
+        Phase: {{input.phase}}
+        Action: Extract all API contracts, DB schema, and events for this phase.
+      output: parsed_contracts
+
+    - id: contracts
+      type: select
+      condition_map:
+        - when: "{{input.parsed_contracts}} != null"
+          value: "{{input.parsed_contracts}}"
+        - when: "{{input.parsed_contracts}} == null"
+          value: "{{steps.parse_artifacts.output}}"
+      output: active_contracts
+
+    # ─── Step 2: Update kanban — phase started ───
+    - id: kanban_phase_start
+      agent: kanban
+      input: |
+        Command: PHASE_START
+        Phase ID: {{input.phase.id}}
+        Current Board: {{input.kanban_board}}
+      output: kanban_in_progress
+
+    # ─── Step 3: Generate DB migrations ───
+    - id: generate_migrations
+      agent: database
+      input: |
+        DB Schema: {{steps.active_contracts.output.db_schema}}
+        Phase: {{input.phase.id}}
+        Previous Decisions: {{memory.decisions_log}}
+        Action: Generate versioned migration scripts. Validate schema integrity.
+      output: migrations
+
+    # ─── Step 4: PARALLEL implementation ───
+    #     Backend, Frontend, and QA test plan run simultaneously.
+
+    - id: implement_backend
+      agent: backend
+      parallel_group: implementation
+      input: |
+        API Contracts: {{steps.active_contracts.output.api_contracts}}
+        DB Schema: {{steps.active_contracts.output.db_schema}}
+        Events: {{steps.active_contracts.output.events}}
+        Shared Models: {{steps.active_contracts.output.shared_models}}
+        Migrations: {{steps.generate_migrations.output}}
+        Patterns: {{memory.patterns}}
+        Bug History: {{memory.bug_history}}
+        Phase: {{input.phase.id}}
+      output: backend_v1
+
+    - id: implement_frontend
+      agent: frontend
+      parallel_group: implementation
+      input: |
+        API Contracts: {{steps.active_contracts.output.api_contracts}}
+        Shared Models: {{steps.active_contracts.output.shared_models}}
+        Phase: {{input.phase.id}}
+        UI Requirements: {{input.phase.frontend_components}}
+        Patterns: {{memory.patterns}}
+      output: frontend_v1
+
+    - id: qa_test_plan
+      agent: qa
+      parallel_group: implementation
+      input: |
+        Mode: INITIAL
+        API Contracts: {{steps.active_contracts.output.api_contracts}}
+        DB Schema: {{steps.active_contracts.output.db_schema}}
+        Phase: {{input.phase.id}}
+        User Stories: {{input.phase.user_stories}}
+        Action: Generate comprehensive test plan. Do NOT execute yet — code is being built.
+      output: test_plan
+
+    # ─── Step 5: Review implementation ───
+    - id: review_backend
+      agent: reviewer
+      parallel_group: review
+      depends_on: [implement_backend]
+      input: |
+        Artifact Type: Code
+        Artifact: {{steps.implement_backend.output}}
+        API Contracts: {{steps.active_contracts.output.api_contracts}}
+        Phase: {{input.phase.id}}
+      output: backend_review
+
+    - id: review_frontend
+      agent: reviewer
+      parallel_group: review
+      depends_on: [implement_frontend]
+      input: |
+        Artifact Type: Code
+        Artifact: {{steps.implement_frontend.output}}
+        API Contracts: {{steps.active_contracts.output.api_contracts}}
+        Phase: {{input.phase.id}}
+      output: frontend_review
+
+    # ─── Step 6: Refine based on review ───
+    - id: refine_backend
+      agent: backend
+      depends_on: [review_backend]
+      condition: "{{steps.review_backend.output.verdict}} != 'PASS'"
+      input: |
+        Original Code: {{steps.implement_backend.output}}
+        Review Feedback: {{steps.review_backend.output}}
+        Action: Fix all critical issues and warnings. Do not remove tests.
+      output: backend_refined
+
+    - id: refine_frontend
+      agent: frontend
+      depends_on: [review_frontend]
+      condition: "{{steps.review_frontend.output.verdict}} != 'PASS'"
+      input: |
+        Original Code: {{steps.implement_frontend.output}}
+        Review Feedback: {{steps.review_frontend.output}}
+        Action: Fix all critical issues. Ensure a11y compliance.
+      output: frontend_refined
+
+    # ─── Step 7: Select final code versions ───
+    - id: backend_code
+      type: select
+      condition_map:
+        - when: "{{steps.backend_refined.output}} != null"
+          value: "{{steps.backend_refined.output}}"
+        - when: "{{steps.backend_refined.output}} == null"
+          value: "{{steps.implement_backend.output}}"
+      output: backend_current
+
+    - id: frontend_code
+      type: select
+      condition_map:
+        - when: "{{steps.frontend_refined.output}} != null"
+          value: "{{steps.frontend_refined.output}}"
+        - when: "{{steps.frontend_refined.output}} == null"
+          value: "{{steps.implement_frontend.output}}"
+      output: frontend_current
+
+    # ═══════════════════════════════════════════════
+    # QA ITERATION LOOP
+    # ═══════════════════════════════════════════════
+    # Repeat: QA → Fix → Retest until no critical bugs
+    # Max 3 iterations to prevent infinite loops
+
+    - id: qa_iteration
+      type: repeat_until
+      condition: "{{current.qa_result.summary.has_critical_bugs}} == false"
+      max_iterations: 3
+      steps:
+
+        # Run QA against current code
+        - id: run_qa
+          agent: qa
+          input: |
+            Mode: {{iteration == 1 ? "INITIAL" : "RETEST"}}
+            Backend Code: {{parent.backend_current.output}}
+            Frontend Code: {{parent.frontend_current.output}}
+            API Contracts: {{parent.active_contracts.output.api_contracts}}
+            Test Plan: {{parent.qa_test_plan.output}}
+            Previous Bug Report: {{previous.qa_result | default: null}}
+            Phase: {{parent.input.phase.id}}
+          output: qa_result
+
+        # Fix backend bugs (if any backend bugs found)
+        - id: fix_backend
+          agent: backend
+          condition: "{{current.qa_result.bugs | filter: component=='backend' | length}} > 0"
+          input: |
+            Current Code: {{parent.backend_current.output}}
+            Bug Report: {{current.qa_result}}
+            Action: Fix all critical and high severity backend bugs.
+                    For each bug, explain what was wrong and how you fixed it.
+          output: backend_fixed
+
+        # Fix frontend bugs (if any frontend bugs found)
+        - id: fix_frontend
+          agent: frontend
+          condition: "{{current.qa_result.bugs | filter: component=='frontend' | length}} > 0"
+          input: |
+            Current Code: {{parent.frontend_current.output}}
+            Bug Report: {{current.qa_result}}
+            Action: Fix all critical and high severity frontend bugs.
+                    For each bug, explain what was wrong and how you fixed it.
+          output: frontend_fixed
+
+        # Update current code references
+        - id: update_backend
+          type: select
+          condition_map:
+            - when: "{{current.backend_fixed.output}} != null"
+              value: "{{current.backend_fixed.output}}"
+            - default: "{{parent.backend_current.output}}"
+          output: backend_current  # updates parent reference
+
+        - id: update_frontend
+          type: select
+          condition_map:
+            - when: "{{current.frontend_fixed.output}} != null"
+              value: "{{current.frontend_fixed.output}}"
+            - default: "{{parent.frontend_current.output}}"
+          output: frontend_current  # updates parent reference
+
+    # ─── Step 8: Log bugs to memory ───
+    - id: log_bugs
+      action: write_memory
+      store: bug_history
+      data:
+        phase: "{{input.phase.id}}"
+        bugs: "{{steps.qa_iteration.output.qa_result}}"
+        iterations: "{{steps.qa_iteration.iterations_completed}}"
+        run_id: "{{run.id}}"
+
+    # ─── Step 9: Security scan ───
+    - id: security_scan
+      agent: security
+      input: |
+        Backend Code: {{steps.backend_current.output}}
+        Frontend Code: {{steps.frontend_current.output}}
+        DB Migrations: {{steps.generate_migrations.output}}
+        API Contracts: {{steps.active_contracts.output.api_contracts}}
+        Phase: {{input.phase.id}}
+        Previous Findings: {{memory.security_findings}}
+      output: security_report
+
+    - id: log_security
+      action: write_memory
+      store: security_findings
+      data:
+        phase: "{{input.phase.id}}"
+        findings: "{{steps.security_scan.output}}"
+        run_id: "{{run.id}}"
+
+    # ─── Step 10: Update kanban — phase complete ───
+    - id: kanban_phase_complete
+      agent: kanban
+      input: |
+        Command: PHASE_COMPLETE
+        Phase ID: {{input.phase.id}}
+        Current Board: {{steps.kanban_in_progress.output}}
+      output: kanban_updated
+
+    # ─── Step 11: Log patterns from successful code ───
+    - id: extract_patterns
+      condition: "{{steps.qa_iteration.output.qa_result.summary.has_critical_bugs}} == false"
+      action: write_memory
+      store: patterns
+      data:
+        source_phase: "{{input.phase.id}}"
+        backend_patterns: "Extract reusable patterns from {{steps.backend_current.output}}"
+        frontend_patterns: "Extract reusable patterns from {{steps.frontend_current.output}}"
+        run_id: "{{run.id}}"
