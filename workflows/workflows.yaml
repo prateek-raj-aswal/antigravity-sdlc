@@ -9,23 +9,28 @@ version: 1
 
 includes:
   - planning/idea_to_plan.yaml
-  - execution/phase_execution.yaml
+  - execution/execute_story.yaml
   - execution/full_pipeline.yaml
   - review/final_review.yaml
+  - architecture/improve_architecture.yaml
 
 # ─────────────────────────────────────────────
-# Workflow Registry (4 total)
+# Workflow Registry (5 total)
 # ─────────────────────────────────────────────
 #
 # PLANNING (1):
-#   idea_to_plan        → Idea → PRD → Grill → Refine → HUMAN APPROVAL → Kanban Init
-#                         Human gate: YES (plan approval)
+#   idea_to_plan        → Idea → Alignment (Grill) → HUMAN APPROVAL → Planner → Kanban
+#                         Human gate: YES (Alignment resolution)
 #
 # EXECUTION (2):
-#   phase_execution     → Single phase: parse → implement (parallel) → QA loop → security
-#                         Human gate: NO (autonomous)
-#   full_pipeline       → End-to-end: planning → architecture → execution → deploy → review
-#                         Human gates: planning approval + final review
+#   execute_story       → Single bounded story: Parse → TDD QA Plan → Impl → TDD Loop
+#                         Human gate: NO (autonomous fix-until-green)
+#   full_pipeline       → End-to-end: alignment → arch → execution (story-level) → deploy
+#                         Human gates: alignment approval + final review
+#
+# ARCHITECTURE (1):
+#   improve_architecture→ Analyze codebase → Detect shallow modules → Propose refactors
+#                         Human gate: YES (Refactor option selection)
 #
 # REVIEW (1):
 #   final_review        → Compile review package → HUMAN APPROVAL
@@ -35,12 +40,13 @@ includes:
 # Human Gate Summary
 # ─────────────────────────────────────────────
 #
-# Gate 1: Plan Approval    (planning/idea_to_plan.yaml → human_approval step)
-#   When: After planner + grill_me have produced a refined plan
-#   Actions: APPROVE | REVISE | REJECT
+# Gate 1: Alignment        (planning/idea_to_plan.yaml)
+#   When: Before any planning or coding begins.
 #
-# Gate 2: Final Review     (review/final_review.yaml → human_approval step)
-#   When: After all phases are executed, QA loops complete, security scanned
-#   Actions: APPROVE | APPROVE WITH CONDITIONS | REJECT
+# Gate 2: Refactor Choice  (architecture/improve_architecture.yaml)
+#   When: Selecting an architectural improvement path.
 #
-# Everything between Gate 1 and Gate 2 is AUTONOMOUS.
+# Gate 3: Final Review     (review/final_review.yaml)
+#   When: After all stories are executed and tested.
+#
+# Everything in the execution loop is AUTONOMOUS, bounded by Deep Module contracts.

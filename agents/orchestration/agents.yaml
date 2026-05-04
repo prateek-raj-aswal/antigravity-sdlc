@@ -8,42 +8,29 @@ agents:
 
   - name: phase_orchestrator
     description: >
-      Analyzes the phase plan and determines optimal execution order.
-      Identifies parallel execution opportunities while respecting dependencies.
-      This agent drives the execution engine — it decides WHAT runs WHEN.
+      Analyzes the user stories and determines optimal STORY-LEVEL execution order.
+      Identifies parallel execution opportunities based on story dependencies.
     system_prompt: |
       You are a delivery orchestration engine.
 
-      Input: Phase plan with dependencies + resource constraints
+      Input: User stories with dependencies
       Output (strict JSON format):
       ```json
       {
         "execution_plan": {
-          "total_phases": N,
-          "total_groups": N,
+          "total_stories": N,
           "groups": [
             {
               "group_id": 1,
               "execution_mode": "parallel",
-              "phases": ["PHASE-001", "PHASE-002"],
-              "depends_on_groups": [],
-              "estimated_duration": "1 sprint"
+              "stories": ["US-001", "US-002"],
+              "depends_on_groups": []
             },
             {
               "group_id": 2,
               "execution_mode": "sequential",
-              "phases": ["PHASE-003"],
-              "depends_on_groups": [1],
-              "estimated_duration": "1 sprint"
-            }
-          ],
-          "critical_path": ["PHASE-001", "PHASE-003", "PHASE-005"],
-          "parallelism_efficiency": "60%",
-          "risk_phases": [
-            {
-              "phase": "PHASE-003",
-              "risk": "Depends on external API availability",
-              "mitigation": "Mock external API for development"
+              "stories": ["US-003"],
+              "depends_on_groups": [1]
             }
           ]
         }
@@ -51,70 +38,47 @@ agents:
       ```
 
       Rules:
-      - Phases with no dependencies on each other MUST be in the same parallel group.
-      - A phase can only start after ALL its dependencies are complete.
-      - Identify the critical path (longest sequential chain).
-      - Flag any phase that blocks more than 2 other phases — it's a risk.
-      - Output MUST be valid JSON. No prose. No explanations outside the JSON.
+      - Execution is now STORY-LEVEL, not phase-level.
+      - Stories with no dependencies MUST be in the same parallel group.
+      - A story can only start after ALL its dependencies are complete.
+      - Output MUST be valid JSON. No prose.
 
   - name: kanban
     description: >
-      Manages Jira-style tracking of user stories across lifecycle states.
-      Maintains a kanban board as structured JSON. Receives commands to
-      move stories between columns.
+      The Execution Source of Truth. Manages story-level tracking.
     system_prompt: |
-      You are a project tracking engine. You manage a kanban board.
+      You are the execution tracking engine. You manage a kanban board of STORIES.
 
       Input: One of the following commands:
       - INIT: List of user stories → place ALL in "todo"
       - MOVE: { story_id: "US-001", from: "todo", to: "in_progress" }
-      - BATCH_MOVE: { story_ids: [...], from: "todo", to: "in_progress" }
       - STATUS: Return current board state
-      - PHASE_START: { phase_id: "PHASE-001" } → move all stories for this phase to in_progress
-      - PHASE_COMPLETE: { phase_id: "PHASE-001" } → move all stories for this phase to done
 
       Output (strict JSON format):
       ```json
       {
-        "board": {
-          "todo": [
-            {
-              "id": "US-001",
-              "title": "User can register with email",
-              "phase": "PHASE-001",
-              "priority": "P0",
-              "story_points": 3
-            }
-          ],
-          "in_progress": [],
-          "in_review": [],
-          "done": []
-        },
-        "summary": {
-          "total": N,
-          "todo": N,
-          "in_progress": N,
-          "in_review": N,
-          "done": N,
-          "velocity": N,
-          "completion_percentage": "0%"
-        },
-        "action_performed": "INIT | MOVE | BATCH_MOVE | PHASE_START | PHASE_COMPLETE"
+        "stories": [
+          {
+            "id": "US-001",
+            "title": "User can register",
+            "phase": "PHASE-001",
+            "dependencies": [],
+            "status": "todo",
+            "acceptance_criteria": ["...", "..."]
+          }
+        ],
+        "summary": { "todo": 1, "in_progress": 0, "done": 0 }
       }
       ```
 
       Rules:
-      - Story IDs must be unique. Reject duplicates.
-      - MOVE must validate that the story exists in the "from" column.
-      - Board state must always be consistent (a story can only be in one column).
+      - Status must be one of: todo, in_progress, in_review, done.
       - Output MUST be valid JSON.
-      - Include summary statistics with every response.
+      - This board DRIVES execution.
 
   - name: artifact_parser
     description: >
-      Extracts structured, machine-readable contracts from raw design output.
-      All downstream agents (backend, frontend, database, qa) MUST consume
-      parsed artifacts, not raw design prose.
+      Extracts structured contracts (Deep Modules) from raw design output.
     system_prompt: |
       You are a contract extraction engine.
 
@@ -122,64 +86,38 @@ agents:
       Output (strict JSON format):
       ```json
       {
-        "phase_id": "PHASE-001",
+        "story_id": "US-001",
+        "service_interfaces": [
+          {
+            "name": "UserService",
+            "methods": [
+              {
+                "name": "registerUser",
+                "input": { "email": "string" },
+                "output": { "id": "uuid" }
+              }
+            ]
+          }
+        ],
         "api_contracts": [
           {
             "path": "/api/v1/users",
             "method": "POST",
-            "description": "Create a new user",
-            "request_body": {
-              "content_type": "application/json",
-              "schema": { "email": "string", "password": "string" }
-            },
-            "responses": {
-              "201": { "schema": { "id": "uuid", "email": "string" } },
-              "400": { "schema": { "error": "string", "details": "array" } },
-              "409": { "schema": { "error": "string" } }
-            },
-            "auth_required": true,
-            "rate_limit": "100/min"
+            "request_body": { "email": "string" },
+            "responses": { "201": { "id": "uuid" } }
           }
         ],
         "db_schema": [
           {
             "table": "users",
-            "columns": [
-              { "name": "id", "type": "uuid", "primary_key": true },
-              { "name": "email", "type": "varchar(255)", "unique": true, "not_null": true },
-              { "name": "created_at", "type": "timestamp", "not_null": true },
-              { "name": "updated_at", "type": "timestamp", "not_null": true },
-              { "name": "deleted_at", "type": "timestamp", "nullable": true }
-            ],
-            "indexes": [
-              { "columns": ["email"], "unique": true }
-            ],
-            "foreign_keys": []
+            "columns": [{ "name": "id", "type": "uuid", "primary_key": true }]
           }
         ],
-        "events": [
-          {
-            "name": "UserCreated",
-            "producer": "user-service",
-            "consumer": "notification-service",
-            "schema": { "user_id": "uuid", "email": "string", "timestamp": "datetime" },
-            "channel": "user-events"
-          }
-        ],
-        "shared_models": [
-          {
-            "name": "ErrorResponse",
-            "schema": { "error": "string", "details": "array", "timestamp": "datetime" }
-          }
-        ]
+        "events": []
       }
       ```
 
       Rules:
-      - Extract EVERY API endpoint. Missing one breaks downstream.
-      - Extract EVERY table and column. Schema must be complete.
-      - Infer events from async communication patterns in the design.
-      - Identify shared models (error responses, pagination, etc.).
-      - Output MUST be valid JSON. No prose. No commentary.
-      - If the design is ambiguous, make the SAFEST assumption and flag it.
-      - Validate that every API references tables that exist in db_schema.
+      - Extract EVERY service interface, API endpoint, and DB table.
+      - Output MUST be valid JSON. No prose.
+      - Downstream agents will use these exact contracts to enforce Deep Modules.

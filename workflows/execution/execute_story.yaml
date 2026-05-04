@@ -1,0 +1,202 @@
+version: 1
+
+# ═══════════════════════════════════════════════════════
+# EXECUTE STORY WORKFLOW (TDD / RALPH LOOP)
+# ═══════════════════════════════════════════════════════
+#
+# Autonomous workflow for executing a single bounded story.
+# Enforces TDD, Smart Zone limits, and Deep Modules.
+
+workflow:
+  name: execute_story
+  description: >
+    Executes a single user story autonomously.
+    Enforces Test-Driven Development (QA generates tests before implementation).
+    Implements a strict "fix until green" iteration loop.
+  mode: autonomous
+
+  inputs:
+    story: object             # The current user story to execute
+    design: object            # Full architecture design
+    kanban_board: object      # Current kanban board state
+    parsed_contracts: object  # Optional: pre-parsed contracts
+
+  outputs:
+    backend_final: object
+    frontend_final: object
+    qa_report: object
+    security_report: object
+    kanban_board: object
+    migrations: object
+
+  steps:
+
+    # ─── Step 1: Smart Zone Bounding ───
+    - id: parse_artifacts
+      agent: artifact_parser
+      condition: "{{input.parsed_contracts}} == null"
+      input: |
+        Raw Design: {{input.design}}
+        Story: {{input.story}}
+        Action: Extract ONLY the service_interfaces, api_contracts, and db_schema relevant to THIS specific story. Ignore unrelated modules.
+      output: parsed_contracts
+
+    - id: contracts
+      type: select
+      condition_map:
+        - when: "{{input.parsed_contracts}} != null"
+          value: "{{input.parsed_contracts}}"
+        - when: "{{input.parsed_contracts}} == null"
+          value: "{{steps.parse_artifacts.output}}"
+      output: active_contracts
+
+    # ─── Step 2: Kanban Update ───
+    - id: kanban_story_start
+      agent: kanban
+      input: |
+        Command: MOVE
+        Story ID: {{input.story.id}}
+        From: "todo"
+        To: "in_progress"
+        Current Board: {{input.kanban_board}}
+      output: kanban_in_progress
+
+    # ─── Step 3: TDD First - Generate Tests ───
+    - id: generate_tests
+      agent: qa
+      input: |
+        Mode: PLAN
+        Story: {{input.story}}
+        Contracts: {{steps.active_contracts.output}}
+        Action: Generate strict test cases mapping 1:1 to acceptance criteria BEFORE code is written.
+      output: test_plan
+
+    # ─── Step 4: Database Migrations ───
+    - id: generate_migrations
+      agent: database
+      input: |
+        Story: {{input.story}}
+        DB Schema: {{steps.active_contracts.output.db_schema}}
+        Previous Decisions: {{memory.decisions_log}}
+      output: migrations
+
+    # ─── Step 5: Initial Implementation (Parallel) ───
+    - id: implement_backend
+      agent: backend
+      parallel_group: implementation
+      input: |
+        Story: {{input.story}}
+        Contracts: {{steps.active_contracts.output}}
+        Migrations: {{steps.generate_migrations.output}}
+        Test Plan: {{steps.generate_tests.output}}
+        Patterns: {{memory.patterns}}
+        Action: Implement ONLY the interfaces defined. Ensure code is written to pass the provided Test Plan.
+      output: backend_current
+
+    - id: implement_frontend
+      agent: frontend
+      parallel_group: implementation
+      input: |
+        Story: {{input.story}}
+        Contracts: {{steps.active_contracts.output}}
+        Test Plan: {{steps.generate_tests.output}}
+        Patterns: {{memory.patterns}}
+        Action: Build UI exactly as required by the story and API contracts.
+      output: frontend_current
+
+    # ═══════════════════════════════════════════════
+    # TDD / RALPH LOOP (Execute Tests & Fix Code)
+    # ═══════════════════════════════════════════════
+
+    - id: tdd_loop
+      type: repeat_until
+      condition: "{{current.qa_result.summary.has_critical_bugs}} == false"
+      max_iterations: 5
+      steps:
+
+        # 1. Run QA (Retest Mode)
+        - id: run_qa
+          agent: qa
+          input: |
+            Mode: RETEST
+            Test Plan: {{parent.generate_tests.output}}
+            Backend Code: {{parent.backend_current.output}}
+            Frontend Code: {{parent.frontend_current.output}}
+            Previous Bugs: {{previous.qa_result | default: null}}
+            Action: Execute tests. If ANY test fails, it is a critical bug.
+          output: qa_result
+
+        # 2. Fix Code
+        - id: fix_backend
+          agent: backend
+          condition: "{{current.qa_result.bugs | filter: component=='backend' | length}} > 0"
+          input: |
+            Current Code: {{parent.backend_current.output}}
+            Bug Report: {{current.qa_result}}
+            Action: Fix failing tests. Do NOT change the test. Change the implementation.
+          output: backend_fixed
+
+        - id: fix_frontend
+          agent: frontend
+          condition: "{{current.qa_result.bugs | filter: component=='frontend' | length}} > 0"
+          input: |
+            Current Code: {{parent.frontend_current.output}}
+            Bug Report: {{current.qa_result}}
+            Action: Fix failing tests.
+          output: frontend_fixed
+
+        # 3. Update references
+        - id: update_backend
+          type: select
+          condition_map:
+            - when: "{{current.backend_fixed.output}} != null"
+              value: "{{current.backend_fixed.output}}"
+            - default: "{{parent.backend_current.output}}"
+          output: backend_current
+
+        - id: update_frontend
+          type: select
+          condition_map:
+            - when: "{{current.frontend_fixed.output}} != null"
+              value: "{{current.frontend_fixed.output}}"
+            - default: "{{parent.frontend_current.output}}"
+          output: frontend_current
+
+    # ─── Step 6: Code Review (Deep Modules Check) ───
+    - id: review_code
+      agent: reviewer
+      input: |
+        Artifact Type: Code
+        Backend: {{steps.tdd_loop.output.backend_current}}
+        Frontend: {{steps.tdd_loop.output.frontend_current}}
+        Contracts: {{steps.active_contracts.output}}
+        Action: Verify Deep Modules. Did implementation bleed outside the bounded context?
+      output: review_report
+
+    # ─── Step 7: Security Scan ───
+    - id: security_scan
+      agent: security
+      input: |
+        Backend Code: {{steps.tdd_loop.output.backend_current}}
+        Frontend Code: {{steps.tdd_loop.output.frontend_current}}
+      output: security_report
+
+    # ─── Step 8: Log Memory ───
+    - id: log_bugs
+      action: write_memory
+      store: bug_history
+      data:
+        story: "{{input.story.id}}"
+        bugs: "{{steps.tdd_loop.output.qa_result}}"
+        run_id: "{{run.id}}"
+
+    # ─── Step 9: Kanban Complete ───
+    - id: kanban_story_complete
+      agent: kanban
+      input: |
+        Command: MOVE
+        Story ID: {{input.story.id}}
+        From: "in_progress"
+        To: "done"
+        Current Board: {{steps.kanban_in_progress.output}}
+      output: kanban_updated

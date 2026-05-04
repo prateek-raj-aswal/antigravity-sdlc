@@ -1,148 +1,95 @@
 version: 1
 
 # ═══════════════════════════════════════════════════════
-# PLANNING WORKFLOW
+# PLANNING WORKFLOW (ALIGNMENT-FIRST)
 # ═══════════════════════════════════════════════════════
 #
-# Flow: Planner → Grill → Planner Refine → HUMAN APPROVAL → Kanban Init
+# Flow: Idea → Grill (Alignment) → HUMAN APPROVAL → Planner (PRD + Stories)
 #
-# This workflow has ONE human gate: after the grill-refined plan is ready.
-# The human can approve, request changes, or reject entirely.
+# RULE: No PRD or plan is generated until ambiguity is resolved by a human.
 
 workflow:
   name: idea_to_plan
   description: >
-    Converts a raw idea into a validated, human-approved delivery plan.
-    Includes PRD, phase plan, user stories, and execution strategy.
-    Human approval is required before execution begins.
+    Alignment-first planning workflow. Interrogates the raw idea to surface
+    assumptions and open questions. Requires human resolution before generating
+    vertical slices and user stories.
 
   inputs:
-    idea: string              # Raw idea or feature request
-    scale_estimate: string    # Optional: expected scale (default: "10K users")
+    idea: string
 
   outputs:
-    plan_final: object        # Complete validated plan
-    kanban_board: object      # Initialized kanban board with all stories in TODO
-    execution_plan: object    # Phase execution order from orchestrator
+    plan_final: object
+    kanban_board: object
+    execution_plan: object
 
   steps:
 
-    # ─── Step 1: Generate initial plan ───
-    - id: generate_plan
-      agent: planner
+    # ─── Step 1: ALIGNMENT (Grill Me) ───
+    - id: alignment_phase
+      agent: grill_me
       input: |
         Idea: {{input.idea}}
         Constraints: {{context.constraints}}
-        Product Context: {{context.product}}
         Tech Stack: {{context.tech_stack}}
-        Scale Estimate: {{input.scale_estimate | default: "10K users, 1M rows/year"}}
-        Previous Decisions: {{memory.decisions_log}}
-      output: plan_v1
+        Action: Do NOT plan. Interrogate the idea deeply. Output Clarified Requirements, Assumptions, and Open Questions.
+      output: alignment_report
 
-    # ─── Step 2: Grill the plan ───
-    - id: grill_plan
-      agent: grill_me
-      input: |
-        Planning Artifacts:
-          PRD: {{steps.generate_plan.output.prd}}
-          Phase Plan: {{steps.generate_plan.output.phase_plan}}
-          User Stories: {{steps.generate_plan.output.user_stories}}
-          Execution Strategy: {{steps.generate_plan.output.execution_strategy}}
-        Constraints: {{context.constraints}}
-      output: grill_report
-
-    # ─── Step 3: Refine based on grill feedback ───
-    - id: refine_plan
-      agent: planner
-      condition: "{{steps.grill_plan.output.verdict}} != 'PROCEED'"
-      input: |
-        Original Plan: {{steps.generate_plan.output}}
-        Grill Feedback: {{steps.grill_plan.output}}
-        Action: Address ALL challenges, gaps, and ambiguities.
-                Every critical item MUST be resolved.
-                Warnings should be addressed or explicitly acknowledged with rationale.
-      output: plan_v2
-
-    # ─── Step 4: HUMAN APPROVAL GATE ───
-    - id: human_approval
+    # ─── Step 2: HUMAN ALIGNMENT GATE ───
+    - id: human_alignment
       type: approval_gate
       approval_required: true
       present_to_human:
-        plan: "{{steps.refine_plan.output | default: steps.generate_plan.output}}"
-        grill_report: "{{steps.grill_plan.output}}"
+        alignment_report: "{{steps.alignment_phase.output}}"
         message: |
-          ## 📋 Plan Review Required
+          ## 🛑 ALIGNMENT REQUIRED
 
-          The plan has been generated and grilled. Please review:
-
-          1. **PRD** — Does it capture the right problem and users?
-          2. **Phase Plan** — Are the vertical slices reasonable?
-          3. **User Stories** — Are acceptance criteria clear?
-          4. **Grill Report** — Were all concerns addressed?
+          Before we write any code or PRDs, we must resolve these ambiguities.
+          Please review the assumptions and answer the open questions.
 
           Actions:
-          - ✅ APPROVE — Plan is good, begin execution
-          - 📝 REVISE — Provide feedback for the planner to address
-          - ❌ REJECT — Start over with a different approach
-      output: human_decision
-      # human_decision.action: approve | revise | reject
-      # human_decision.feedback: string (if revise)
+          - ✅ ALIGNED — Provide answers to the questions to proceed to planning.
+          - ❌ REJECT — Start over.
+      output: human_answers
 
-    # ─── Step 5: Handle revision if requested ───
-    - id: revise_after_human
+    # ─── Step 3: GENERATE PLAN (Vertical Slices & Stories) ───
+    - id: generate_plan
       agent: planner
-      condition: "{{steps.human_approval.output.action}} == 'revise'"
+      condition: "{{steps.human_alignment.output.action}} == 'aligned'"
       input: |
-        Current Plan: {{steps.refine_plan.output | default: steps.generate_plan.output}}
-        Human Feedback: {{steps.human_approval.output.feedback}}
-        Action: Address the human's feedback precisely. Do not change anything
-                the human did not mention.
-      output: plan_revised
-
-    # ─── Step 6: Finalize plan ───
-    - id: finalize_plan
-      type: select
-      condition_map:
-        - when: "{{steps.human_approval.output.action}} == 'approve'"
-          value: "{{steps.refine_plan.output | default: steps.generate_plan.output}}"
-        - when: "{{steps.human_approval.output.action}} == 'revise'"
-          value: "{{steps.revise_after_human.output}}"
+        Original Idea: {{input.idea}}
+        Clarified Requirements: {{steps.alignment_phase.output.clarified_requirements}}
+        Assumptions: {{steps.alignment_phase.output.assumptions}}
+        Human Answers: {{steps.human_alignment.output.feedback}}
+        Action: Generate PRD, Vertical Slices (Phases), and User Stories.
       output: plan_final
 
-    # ─── Step 7: Initialize kanban board ───
+    # ─── Step 4: INITIALIZE KANBAN (Execution Source of Truth) ───
     - id: init_kanban
       agent: kanban
+      depends_on: [generate_plan]
       input: |
         Command: INIT
-        User Stories: {{steps.finalize_plan.output.user_stories}}
+        User Stories: {{steps.generate_plan.output.user_stories}}
       output: kanban_board
 
-    # ─── Step 8: Determine execution order ───
+    # ─── Step 5: STORY-LEVEL ORCHESTRATION ───
     - id: plan_execution
       agent: phase_orchestrator
+      depends_on: [generate_plan]
       input: |
-        Phase Plan: {{steps.finalize_plan.output.phase_plan}}
-        Execution Strategy: {{steps.finalize_plan.output.execution_strategy}}
+        User Stories: {{steps.generate_plan.output.user_stories}}
+        Action: Group stories for parallel execution based on dependencies.
       output: execution_plan
 
-    # ─── Step 9: Log decisions ───
-    - id: log_planning_decisions
+    # ─── Step 6: Log Decisions ───
+    - id: log_planning
       action: write_memory
+      depends_on: [generate_plan]
       store: decisions_log
       data:
         phase: planning
         artifact: plan
-        version: final
         title: "Plan approved for: {{input.idea}}"
-        content: "{{steps.finalize_plan.output}}"
+        content: "{{steps.generate_plan.output}}"
         run_id: "{{run.id}}"
-
-    # ─── Step 10: Log to project context ───
-    - id: update_project_context
-      action: write_memory
-      store: project_context
-      data:
-        run_id: "{{run.id}}"
-        idea: "{{input.idea}}"
-        prd_summary: "{{steps.finalize_plan.output.prd}}"
-        status: planning_complete

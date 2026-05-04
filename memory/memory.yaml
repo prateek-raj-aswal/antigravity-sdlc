@@ -105,7 +105,7 @@ memory:
         how: check if previously reported bugs have been addressed
 
     written_by:
-      - workflow: execution/phase_execution → log_bugs (per phase, during QA iteration)
+      - workflow: execution/execute_story → log_bugs (per story, during TDD loop)
 
   # ─────────────────────────────────────────────
   # 3. REUSABLE PATTERNS
@@ -150,7 +150,7 @@ memory:
 
     written_by:
       - manual: curated by engineers after successful runs
-      - automated: execution/phase_execution → extract_patterns (when QA passes with no critical bugs)
+      - automated: execution/execute_story → extract_patterns (when all tests pass)
 
     seed_patterns:
       - name: "JWT Authentication"

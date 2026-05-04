@@ -5,77 +5,47 @@ version: 1
 # ═══════════════════════════════════════════════════════
 #
 # Human gates: ONLY at planning (Step 1) and final review (Step 5)
-# Execution is fully autonomous between those gates.
-#
-# Flow:
-#   1. PLANNING (human-supervised)
-#      idea_to_plan → human approval
-#
-#   2. ARCHITECTURE
-#      architect designs all phases → artifact_parser extracts contracts
-#
-#   3. EXECUTION (autonomous, phase-by-phase)
-#      For each execution group (respecting dependencies):
-#        Run phase_execution workflow for each phase
-#        Phases in same group run in parallel
-#
-#   4. DEPLOYMENT PREP
-#      devops generates deployment config
-#
-#   5. FINAL REVIEW (human-supervised)
-#      human_review aggregates → human approval
-#
-#   6. DOCUMENTATION
-#      doc_writer generates all docs
+# Execution is fully autonomous and operates at the STORY level.
 
 workflow:
   name: full_pipeline
   description: >
-    End-to-end SDLC pipeline. Takes a raw idea and produces deployed,
-    documented, human-reviewed software. Human intervention only at
-    plan approval and final code review.
+    End-to-end SDLC pipeline utilizing story-level execution and TDD loops.
+    Human intervention only at plan approval and final code review.
 
   inputs:
     idea: string
-    scale_estimate: string    # Optional
 
   outputs:
     plan: object
     code: object
-    qa_reports: object
-    security_reports: object
-    deployment: object
-    documentation: object
     kanban_final: object
 
   steps:
 
     # ═══════════════════════════════════════════════
-    # PHASE 1: PLANNING (Human-Supervised)
+    # PHASE 1: ALIGNMENT & PLANNING (Human-Supervised)
     # ═══════════════════════════════════════════════
 
     - id: planning
       workflow: planning/idea_to_plan
       input:
         idea: "{{input.idea}}"
-        scale_estimate: "{{input.scale_estimate | default: '10K users, 1M rows/year'}}"
       output: planning_result
-      # Includes human approval gate internally
 
     # ═══════════════════════════════════════════════
-    # PHASE 2: ARCHITECTURE
+    # PHASE 2: ARCHITECTURE (Deep Modules)
     # ═══════════════════════════════════════════════
 
     - id: architecture
       agent: architect
       depends_on: [planning]
       input: |
-        Validated Plan: {{steps.planning.output.plan_final}}
+        Plan/Stories: {{steps.planning.output.plan_final}}
         Tech Stack: {{context.tech_stack}}
         Constraints: {{context.constraints}}
         Previous Decisions: {{memory.decisions_log}}
-        Action: Design architecture for ALL phases. Produce per-phase designs
-                with API contracts, DB schema, and event schemas.
+        Action: Design strict service interfaces, API contracts, and DB schemas.
       output: full_design
 
     - id: parse_all_contracts
@@ -83,31 +53,15 @@ workflow:
       depends_on: [architecture]
       input: |
         Raw Design: {{steps.architecture.output}}
-        All Phases: {{steps.planning.output.plan_final.phase_plan}}
-        Action: Extract structured contracts for EVERY phase.
-                Output a map: { "PHASE-001": { api_contracts, db_schema, events }, ... }
+        Action: Extract structured contracts for EVERY story.
+                Output a map: { "US-001": { service_interfaces, api_contracts, db_schema }, ... }
       output: all_contracts
 
-    - id: log_architecture
-      action: write_memory
-      depends_on: [architecture]
-      store: decisions_log
-      data:
-        phase: architecture
-        artifact: design
-        version: final
-        title: "Architecture for: {{input.idea}}"
-        content: "{{steps.architecture.output}}"
-        run_id: "{{run.id}}"
-
     # ═══════════════════════════════════════════════
-    # PHASE 3: EXECUTION (Autonomous)
+    # PHASE 3: EXECUTION (Autonomous, Story-Level)
     # ═══════════════════════════════════════════════
-    #
-    # The phase_orchestrator already determined execution order
-    # during planning. We now execute group by group.
 
-    - id: execute_phases
+    - id: execute_stories
       type: phase_loop
       depends_on: [parse_all_contracts]
       mode: autonomous
@@ -116,29 +70,25 @@ workflow:
 
       # For each execution group (sequential between groups, parallel within)
       for_each_group:
-        # For each phase in the group (parallel)
+        # For each STORY in the group (parallel)
         for_each_phase:
-          workflow: execution/phase_execution
+          workflow: execution/execute_story
           parallel: true
           input:
-            phase: "{{current_phase}}"
+            story: "{{current_phase}}"  # Now this represents a story
             design: "{{steps.architecture.output}}"
             kanban_board: "{{current_kanban_board}}"
             parsed_contracts: "{{steps.all_contracts.output[current_phase.id]}}"
 
-      # After each group completes, update kanban and carry state forward
+      # After each group completes, update kanban
       after_group:
-        - merge: kanban_board    # merge kanban states from parallel phases
-        - merge: backend_outputs # collect all backend code
+        - merge: kanban_board
+        - merge: backend_outputs
         - merge: frontend_outputs
         - merge: qa_reports
         - merge: security_reports
 
       output: execution_result
-      # execution_result.phases: { PHASE-001: { backend, frontend, qa, security }, ... }
-      # execution_result.kanban_board: final kanban state
-      # execution_result.all_qa_reports: [...]
-      # execution_result.all_security_reports: [...]
 
     # ═══════════════════════════════════════════════
     # PHASE 4: DEPLOYMENT PREP
@@ -146,50 +96,12 @@ workflow:
 
     - id: deployment
       agent: devops
-      depends_on: [execute_phases]
+      depends_on: [execute_stories]
       input: |
-        All Backend Code: {{steps.execute_phases.output.backend_outputs}}
-        All Frontend Code: {{steps.execute_phases.output.frontend_outputs}}
+        Backend Code: {{steps.execute_stories.output.backend_outputs}}
+        Frontend Code: {{steps.execute_stories.output.frontend_outputs}}
         Design: {{steps.architecture.output}}
-        Constraints: {{context.constraints}}
-        Action: Generate deployment configuration for all services.
-      output: deployment_v1
-
-    - id: review_deployment
-      agent: reviewer
-      depends_on: [deployment]
-      input: |
-        Artifact Type: Deployment
-        Artifact: {{steps.deployment.output}}
-        Design: {{steps.architecture.output}}
-      output: deployment_review
-
-    - id: refine_deployment
-      agent: devops
-      depends_on: [review_deployment]
-      condition: "{{steps.review_deployment.output.verdict}} != 'PASS'"
-      input: |
-        Original Config: {{steps.deployment.output}}
-        Review Feedback: {{steps.review_deployment.output}}
-        Action: Fix all critical issues. Ensure rollback is documented.
-      output: deployment_refined
-
-    - id: deployment_final
-      type: select
-      condition_map:
-        - when: "{{steps.deployment_refined.output}} != null"
-          value: "{{steps.deployment_refined.output}}"
-        - default: "{{steps.deployment.output}}"
       output: deployment_config
-
-    - id: security_scan_deployment
-      agent: security
-      depends_on: [deployment_final]
-      input: |
-        Deployment Config: {{steps.deployment_config.output}}
-        Action: Check secrets management, container security, network policies.
-        Previous Findings: {{memory.security_findings}}
-      output: deployment_security
 
     # ═══════════════════════════════════════════════
     # PHASE 5: FINAL HUMAN REVIEW
@@ -197,16 +109,11 @@ workflow:
 
     - id: compile_review
       agent: human_review
-      depends_on: [deployment_final, security_scan_deployment]
+      depends_on: [deployment]
       input: |
         Plan: {{steps.planning.output.plan_final}}
-        Architecture: {{steps.architecture.output}}
-        Phase Results: {{steps.execute_phases.output.phases}}
-        QA Reports: {{steps.execute_phases.output.all_qa_reports}}
-        Security Reports: {{steps.execute_phases.output.all_security_reports}}
-        Deployment Security: {{steps.deployment_security.output}}
-        Kanban Board: {{steps.execute_phases.output.kanban_board}}
-        Deployment Config: {{steps.deployment_config.output}}
+        Results: {{steps.execute_stories.output}}
+        Kanban: {{steps.execute_stories.output.kanban_board}}
       output: review_package
 
     - id: final_human_review
@@ -216,20 +123,11 @@ workflow:
       present_to_human:
         review_package: "{{steps.compile_review.output}}"
         message: |
-          ## 🚀 Final Review — GO/NO-GO Decision
-
-          All phases have been executed. Please review:
-
-          1. **Phase Status** — Are all phases complete?
-          2. **QA Report** — Are there remaining critical bugs?
-          3. **Security Report** — Are there unresolved vulnerabilities?
-          4. **Code Quality** — Does the architecture look right?
-          5. **Deployment Config** — Is it production-ready?
-
+          ## 🚀 Final Review — GO/NO-GO
+          Please review the execution results.
           Actions:
-          - ✅ APPROVE — Deploy to production
-          - ⚠️ APPROVE WITH CONDITIONS — Deploy but address items by [date]
-          - ❌ REJECT — Must fix before deployment
+          - ✅ APPROVE
+          - ❌ REJECT
       output: final_decision
 
     # ═══════════════════════════════════════════════
@@ -241,24 +139,6 @@ workflow:
       depends_on: [final_human_review]
       condition: "{{steps.final_human_review.output.action}} != 'reject'"
       input: |
-        Plan: {{steps.planning.output.plan_final}}
         Architecture: {{steps.architecture.output}}
-        Backend Code: {{steps.execute_phases.output.backend_outputs}}
-        Frontend Code: {{steps.execute_phases.output.frontend_outputs}}
-        Deployment Config: {{steps.deployment_config.output}}
-        Decisions: {{memory.decisions_log}}
-        Action: Generate README, API docs, ADRs, runbooks, and changelog.
+        Code: {{steps.execute_stories.output.backend_outputs}}
       output: documentation
-
-    # ─── Final: Update project context ───
-    - id: update_context
-      action: write_memory
-      depends_on: [final_human_review]
-      store: project_context
-      data:
-        run_id: "{{run.id}}"
-        idea: "{{input.idea}}"
-        prd_summary: "{{steps.planning.output.plan_final.prd}}"
-        design_summary: "{{steps.architecture.output}}"
-        status: "{{steps.final_human_review.output.action}}"
-        phases_completed: "{{steps.execute_phases.output.kanban_board.summary.done}}"

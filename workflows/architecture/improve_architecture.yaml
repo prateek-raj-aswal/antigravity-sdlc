@@ -1,0 +1,81 @@
+version: 1
+
+# ═══════════════════════════════════════════════════════
+# CONTINUOUS ARCHITECTURE IMPROVEMENT
+# ═══════════════════════════════════════════════════════
+#
+# Analyzes an existing codebase to detect shallow modules, tight coupling,
+# and poor interfaces. Proposes multiple refactor options.
+
+workflow:
+  name: improve_architecture
+  description: >
+    Analyzes an existing codebase and proposes architectural improvements.
+    Focuses on eliminating shallow modules and enforcing strict boundaries.
+
+  inputs:
+    codebase_path: string     # Path or reference to the code to analyze
+    target_components: list   # Optional: specific components to target
+
+  outputs:
+    analysis_report: object
+    refactor_options: list
+
+  steps:
+
+    # ─── Step 1: Codebase Analysis ───
+    - id: analyze_architecture
+      agent: architect
+      input: |
+        Codebase: {{input.codebase_path}}
+        Target Components: {{input.target_components | default: "All"}}
+        Action: Analyze the codebase for:
+                - Shallow Modules (interfaces that expose too much complexity)
+                - Tight Coupling (components that bypass service interfaces)
+                - Poor Boundaries (domain logic leaking into controllers/UI)
+        Output a detailed critique.
+      output: analysis_report
+
+    # ─── Step 2: Propose Refactor Options ───
+    - id: generate_options
+      agent: architect
+      depends_on: [analyze_architecture]
+      input: |
+        Analysis Report: {{steps.analyze_architecture.output}}
+        Action: Propose at least TWO distinct refactoring options.
+                Each option MUST include:
+                - Target state (new deep module boundaries)
+                - Trade-offs (pros/cons)
+                - Migration path (how to get there safely)
+      output: refactor_options
+
+    # ─── Step 3: Human Review / Selection ───
+    - id: human_selection
+      type: approval_gate
+      approval_required: true
+      present_to_human:
+        analysis: "{{steps.analyze_architecture.output}}"
+        options: "{{steps.generate_options.output}}"
+        message: |
+          ## 🏗️ Architecture Improvement Proposed
+
+          The architect has analyzed the codebase and identified areas for improvement.
+          Please review the proposed refactor options.
+
+          Actions:
+          - ✅ APPROVE OPTION 1
+          - ✅ APPROVE OPTION 2
+          - ❌ REJECT (Keep current architecture)
+      output: human_decision
+
+    # ─── Step 4: Log Decision ───
+    - id: log_refactor_decision
+      action: write_memory
+      depends_on: [human_selection]
+      store: decisions_log
+      data:
+        phase: architecture_improvement
+        artifact: refactor_proposal
+        title: "Architecture Improvement: {{input.codebase_path}}"
+        decision: "{{steps.human_selection.output}}"
+        run_id: "{{run.id}}"
