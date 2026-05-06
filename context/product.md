@@ -1,87 +1,63 @@
 # Product Context
 
-<!-- 
-  This file is injected into agent prompts via {{context.product}}.
-  Fill in each section before running the pipeline.
-  Delete the example text and replace with your project details.
--->
-
 ## Product Name
-
-<!-- e.g., "Skoll — Intelligent Incident Management Platform" -->
-_[Your product name and tagline]_
+**BeatVault** (Placeholder) - Premium Music Production Marketplace
 
 ## Vision
-
-<!-- One sentence describing the long-term aspiration. -->
-_[What does the world look like if this product succeeds?]_
+To provide a seamless, high-performance platform for music producers and artists to buy and sell premium drum kits, sample packs, and beats, starting as a personal storefront but scaling into an industry-leading multi-vendor marketplace.
 
 ## Problem Statement
-
-<!-- 
-  What pain exists today? Who feels it? How severe is it?
-  Be specific — "users struggle with X" is better than "things are hard."
--->
-_[Describe the core problem this product solves]_
+Producers need a reliable, fast, and secure way to showcase, preview, and distribute digital audio assets (beats, sample packs, drum kits). Standard e-commerce platforms struggle with audio watermarking, variable licensing tiers, and handling large digital downloads effectively.
 
 ## Target Users
 
-<!-- Define 2-4 user personas. For each: -->
+### Persona 1: The Beatmaker/Sound Designer (Currently: You)
+- **Who**: Music producer creating drum kits, sample packs, and beats.
+- **Tech Literacy**: Medium
+- **Pain Points**: Managing different licenses for beats, manually watermarking previews, finding a platform that handles large digital zip files securely.
+- **Usage Frequency**: Weekly (uploading new products).
+- **Success Metric**: Easy upload process, automated watermarking, and secure delivery to buyers.
 
-### Persona 1: _[Role Name]_
-- **Who**: _[Job title, team, org size]_
-- **Tech Literacy**: _[Low / Medium / High]_
-- **Pain Points**: _[What frustrates them today?]_
-- **Usage Frequency**: _[Daily / Weekly / Monthly]_
-- **Success Metric**: _[How do they measure if this product helps?]_
-
-### Persona 2: _[Role Name]_
-- **Who**: _[Job title, team, org size]_
-- **Tech Literacy**: _[Low / Medium / High]_
-- **Pain Points**: _[What frustrates them today?]_
-- **Usage Frequency**: _[Daily / Weekly / Monthly]_
-- **Success Metric**: _[How do they measure if this product helps?]_
-
-<!-- Add more personas as needed -->
+### Persona 2: The Artist/Producer (Buyer)
+- **Who**: Rappers, singers, and other producers looking for sounds.
+- **Tech Literacy**: Medium
+- **Pain Points**: Hard to find high-quality preview audio before buying, confusing licensing terms, slow download speeds for large packs.
+- **Usage Frequency**: Monthly.
+- **Success Metric**: Smooth browsing, instantaneous previews, clear licensing terms, and fast post-purchase downloads.
 
 ## Core Use Cases
 
-<!-- List the 3-5 most important things users will do with this product. -->
-
-1. **_[Use Case Name]_**: _[As a (persona), I want to (action) so that (outcome)]_
-2. **_[Use Case Name]_**: _[As a (persona), I want to (action) so that (outcome)]_
-3. **_[Use Case Name]_**: _[As a (persona), I want to (action) so that (outcome)]_
+1. **Upload & Auto-Watermark**: As a seller, I want to upload high-quality audio files so that the system automatically generates watermarked previews and stores the original securely for buyers.
+2. **Browse & Preview**: As a buyer, I want to browse products and listen to instantaneous audio previews so that I can decide what to purchase.
+3. **Tiered Licensing**: As a seller, I want to set different licensing tiers for beats (e.g., Basic, Premium, Exclusive) but a single tier for sample packs, so that I can monetize effectively.
+4. **Digital Delivery**: As a buyer, I want to receive secure download links immediately after 'purchase' (Note: actual payments deferred to later iteration).
 
 ## Success Metrics
 
-<!-- How will you know this product is working? Be measurable. -->
-
 | Metric | Target | Measurement Method |
 |--------|--------|--------------------|
-| _[e.g., API response time]_ | _[< 200ms p95]_ | _[Prometheus metrics]_ |
-| _[e.g., User adoption rate]_ | _[> 80% of target users within 3 months]_ | _[Analytics dashboard]_ |
-| _[e.g., Error rate]_ | _[< 0.1% of requests]_ | _[Error tracking (Sentry)]_ |
+| Audio Preview Load Time | < 500ms | Performance logging |
+| Upload & Watermark Processing | < 10s per file | Backend metrics |
+| Zero Unauthorized Downloads | 100% secure | S3/Storage Logs |
 
 ## Competitive Landscape
 
-<!-- What alternatives exist? Why is this product better? -->
-
 | Competitor | Strengths | Weaknesses | Our Differentiator |
 |------------|-----------|------------|-------------------|
-| _[Name]_ | _[What they do well]_ | _[Where they fall short]_ | _[Why we're better]_ |
+| BeatStars | Huge audience | High fees, cluttered UI | Sleek, focused, tailored specifically to premium packs |
+| Splice | Great subscription model | Hard for independent sellers | Direct to consumer, no subscription barrier |
 
 ## Non-Goals
-
-<!-- Explicitly state what this product is NOT. Prevents scope creep. -->
-
-- _[e.g., This is not a replacement for Jira]_
-- _[e.g., We will not support mobile apps in v1]_
-- _[e.g., This does not handle billing or payments]_
+- **Payments / Monetization**: OUT OF SCOPE for initial iteration.
+- **Multi-vendor capability**: Built with it in mind, but UI/UX is single-vendor for now.
+- **Physical Merchandise**: Digital goods only.
 
 ## Domain Glossary
 
-<!-- Define domain-specific terms that agents need to understand. -->
-
 | Term | Definition |
 |------|-----------|
-| _[Term]_ | _[What it means in this project's context]_ |
+| **Drum Kit** | A collection of one-shot drum sounds (kicks, snares, hats) sold as a single digital pack with 1-tier licensing. |
+| **Sample Pack** | A collection of melodic loops or stems sold as a single digital pack with 1-tier licensing. |
+| **Beat** | A full instrumental track sold with multi-tier licensing (e.g., Basic Lease, Exclusive). |
+| **Watermark** | An audio tag overlaid on preview tracks to prevent unauthorized use before purchase. |
+| **Tiered Licensing** | Different usage rights granted depending on the price paid (e.g., 500k streams limit vs unlimited). |

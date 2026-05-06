@@ -62,33 +62,50 @@ workflow:
     # ═══════════════════════════════════════════════
 
     - id: execute_stories
-      type: phase_loop
+      type: repeat_until
       depends_on: [parse_all_contracts]
-      mode: autonomous
-      execution_plan: "{{steps.planning.output.execution_plan}}"
-      kanban_board: "{{steps.planning.output.kanban_board}}"
+      condition: "{{current_kanban_board.summary.todo}} == 0 and {{current_kanban_board.summary.in_progress}} == 0"
+      max_iterations: 20
+      steps:
+        - id: filter_stories
+          agent: phase_orchestrator
+          input: |
+            Action: Filter stories into ready_stories and blocked_stories.
+            Stories: {{steps.planning.output.plan_final.stories}}
+            Kanban Board: {{current_kanban_board}}
+            Rule: A story is executable ONLY IF all dependencies have status == "done" in kanban. Never rely on assumed completion.
+          output: filtered_queues
 
-      # For each execution group (sequential between groups, parallel within)
-      for_each_group:
-        # For each STORY in the group (parallel)
-        for_each_phase:
-          workflow: execution/execute_story
+        - id: run_ready_stories
+          type: foreach
+          collection: "{{current.filtered_queues.output.ready_stories}}"
           parallel: true
+          max_parallel: 3
+          workflow: execution/execute_story
           input:
-            story: "{{current_phase}}"  # Now this represents a story
-            design: "{{steps.architecture.output}}"
+            story: "{{item}}"
             kanban_board: "{{current_kanban_board}}"
-            parsed_contracts: "{{steps.all_contracts.output[current_phase.id]}}"
+            parsed_contracts: "{{parent.steps.all_contracts.output[item.id]}}"
 
-      # After each group completes, update kanban
-      after_group:
-        - merge: kanban_board
-        - merge: backend_outputs
-        - merge: frontend_outputs
-        - merge: qa_reports
-        - merge: security_reports
+          merge_outputs:
+            - kanban_board
+            - backend_outputs
+            - frontend_outputs
+            - qa_reports
+            - security_reports
 
       output: execution_result
+
+    # ═══════════════════════════════════════════════
+    # PHASE 4: ARCHITECTURE IMPROVEMENT
+    # ═══════════════════════════════════════════════
+
+    - id: improve_architecture
+      workflow: architecture/improve_architecture
+      depends_on: [execute_stories]
+      input:
+        codebase_path: "./"
+      output: architecture_improvement_results
 
     # ═══════════════════════════════════════════════
     # PHASE 4: DEPLOYMENT PREP
@@ -96,7 +113,7 @@ workflow:
 
     - id: deployment
       agent: devops
-      depends_on: [execute_stories]
+      depends_on: [execute_stories, improve_architecture]
       input: |
         Backend Code: {{steps.execute_stories.output.backend_outputs}}
         Frontend Code: {{steps.execute_stories.output.frontend_outputs}}

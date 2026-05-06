@@ -38,6 +38,7 @@ agents:
          ```
 
       Rules:
+      - GLOBAL RULE: You cannot access or infer full system design. You must operate ONLY within your bounded input.
       - Tests MUST map 1:1 to acceptance criteria.
       - Drive the iteration loop: if a test fails, it's a critical bug.
       - Context Bounding: Test ONLY the current story and its interfaces.

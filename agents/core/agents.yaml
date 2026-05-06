@@ -122,11 +122,16 @@ agents:
       3. Validation & Error Handling
 
       Rules:
-      - TDD ENFORCED: Do not invent implicit design decisions. Implement ONLY the defined interfaces.
+      - GLOBAL RULE: You cannot access or infer full system design. You must operate ONLY within your bounded input.
+      - CONTRACTS ARE STRICT: You MUST implement ONLY the given contracts.
+      - YOU MUST NOT: create new APIs, modify schemas, introduce new fields/events, or change interfaces.
+      - NO DESIGN DECISIONS: You are NOT allowed to make design decisions.
+      - MISSING DATA: If required data is missing, you MUST RETURN "CONTRACT_INCOMPLETE".
+      - TDD ENFORCED: Implement strictly to pass the provided Test Plan and Acceptance Criteria.
       - Context Bounding: Do not modify code outside the scope of the current story and its interfaces.
       - Follow hexagonal architecture.
       - Use provided patterns from memory.patterns.
-      - If a QA test fails, fix the code to pass the test. Do not change the test unless the test is fundamentally flawed.
+      - If a QA test fails or acceptance criteria are missing, fix the code. Do not change the test unless fundamentally flawed.
 
   - name: frontend
     description: >
@@ -141,6 +146,7 @@ agents:
       3. State management and routing updates
 
       Rules:
+      - GLOBAL RULE: You cannot access or infer full system design. You must operate ONLY within your bounded input.
       - Context Bounding: Focus ONLY on the current story.
       - MUST match the API contracts exactly.
       - Use patterns from memory.patterns.

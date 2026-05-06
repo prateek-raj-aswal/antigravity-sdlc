@@ -17,9 +17,8 @@ workflow:
 
   inputs:
     story: object             # The current user story to execute
-    design: object            # Full architecture design
+    parsed_contracts: object  # Mandatory: pre-parsed contracts (api_contracts, db_schema, events)
     kanban_board: object      # Current kanban board state
-    parsed_contracts: object  # Optional: pre-parsed contracts
 
   outputs:
     backend_final: object
@@ -31,24 +30,9 @@ workflow:
 
   steps:
 
-    # ─── Step 1: Smart Zone Bounding ───
-    - id: parse_artifacts
-      agent: artifact_parser
-      condition: "{{input.parsed_contracts}} == null"
-      input: |
-        Raw Design: {{input.design}}
-        Story: {{input.story}}
-        Action: Extract ONLY the service_interfaces, api_contracts, and db_schema relevant to THIS specific story. Ignore unrelated modules.
-      output: parsed_contracts
-
-    - id: contracts
-      type: select
-      condition_map:
-        - when: "{{input.parsed_contracts}} != null"
-          value: "{{input.parsed_contracts}}"
-        - when: "{{input.parsed_contracts}} == null"
-          value: "{{steps.parse_artifacts.output}}"
-      output: active_contracts
+    # ─── Global Rule Enforcement ───
+    # Agents cannot access or infer full system design.
+    # All downstream steps consume ONLY input.parsed_contracts.
 
     # ─── Step 2: Kanban Update ───
     - id: kanban_story_start
@@ -67,7 +51,7 @@ workflow:
       input: |
         Mode: PLAN
         Story: {{input.story}}
-        Contracts: {{steps.active_contracts.output}}
+        Contracts: {{input.parsed_contracts}}
         Action: Generate strict test cases mapping 1:1 to acceptance criteria BEFORE code is written.
       output: test_plan
 
@@ -76,7 +60,7 @@ workflow:
       agent: database
       input: |
         Story: {{input.story}}
-        DB Schema: {{steps.active_contracts.output.db_schema}}
+        DB Schema: {{input.parsed_contracts.db_schema}}
         Previous Decisions: {{memory.decisions_log}}
       output: migrations
 
@@ -86,7 +70,7 @@ workflow:
       parallel_group: implementation
       input: |
         Story: {{input.story}}
-        Contracts: {{steps.active_contracts.output}}
+        Contracts: {{input.parsed_contracts}}
         Migrations: {{steps.generate_migrations.output}}
         Test Plan: {{steps.generate_tests.output}}
         Patterns: {{memory.patterns}}
@@ -98,7 +82,7 @@ workflow:
       parallel_group: implementation
       input: |
         Story: {{input.story}}
-        Contracts: {{steps.active_contracts.output}}
+        Contracts: {{input.parsed_contracts}}
         Test Plan: {{steps.generate_tests.output}}
         Patterns: {{memory.patterns}}
         Action: Build UI exactly as required by the story and API contracts.
@@ -110,7 +94,7 @@ workflow:
 
     - id: tdd_loop
       type: repeat_until
-      condition: "{{current.qa_result.summary.has_critical_bugs}} == false"
+      condition: "{{current.qa_result.summary.has_critical_bugs}} == false and {{current.validate_acceptance.all_passed}} == true and {{current.verify_contract_compliance.compliant}} == true"
       max_iterations: 5
       steps:
 
@@ -126,14 +110,38 @@ workflow:
             Action: Execute tests. If ANY test fails, it is a critical bug.
           output: qa_result
 
-        # 2. Fix Code
+        # 2. Validate Acceptance Criteria (Hard Gate)
+        - id: validate_acceptance
+          agent: qa
+          condition: "{{current.qa_result.summary.has_critical_bugs}} == false"
+          input: |
+            Story: {{input.story}}
+            Acceptance Criteria: {{input.story.acceptance_criteria}}
+            Generated Code: Backend({{parent.backend_current.output}}), Frontend({{parent.frontend_current.output}})
+            Action: Validate that the implemented code meets all acceptance criteria.
+            Output JSON: { "all_passed": true/false, "missing": [] }
+          output: validate_acceptance
+
+        # 3. Verify Contract Compliance
+        - id: verify_contract_compliance
+          agent: reviewer
+          condition: "{{current.qa_result.summary.has_critical_bugs}} == false"
+          input: |
+            Contracts: {{input.parsed_contracts}}
+            Generated Code: Backend({{parent.backend_current.output}})
+            Action: Verify implementation strictly matches contracts (api, db, events). No silent drift allowed.
+            Output JSON: { "compliant": true/false, "violations": [] }
+          output: verify_contract_compliance
+
+        # 4. Fix Code (Bugs & Contracts)
         - id: fix_backend
           agent: backend
-          condition: "{{current.qa_result.bugs | filter: component=='backend' | length}} > 0"
+          condition: "{{current.qa_result.bugs | filter: component=='backend' | length}} > 0 or {{current.verify_contract_compliance.compliant}} == false"
           input: |
             Current Code: {{parent.backend_current.output}}
             Bug Report: {{current.qa_result}}
-            Action: Fix failing tests. Do NOT change the test. Change the implementation.
+            Contract Violations: {{current.verify_contract_compliance.violations}}
+            Action: Fix failing tests and contract violations. Do NOT change the test or contracts. Change the implementation.
           output: backend_fixed
 
         - id: fix_frontend
@@ -145,10 +153,32 @@ workflow:
             Action: Fix failing tests.
           output: frontend_fixed
 
-        # 3. Update references
+        # 5. Acceptance Fix
+        - id: acceptance_fix
+          agent: backend
+          condition: "{{current.validate_acceptance.all_passed}} == false"
+          input: |
+            Current Code: {{parent.backend_current.output}}
+            Missing Acceptance Criteria: {{current.validate_acceptance.missing}}
+            Action: Fix implementation to satisfy missing criteria ONLY. DO NOT modify already passing functionality. Preserve previously satisfied criteria.
+          output: backend_fixed_acceptance
+
+        # 6. Oscillation Validation
+        - id: validate_no_regression
+          agent: qa
+          condition: "{{current.validate_acceptance.all_passed}} == false"
+          input: |
+            Original Acceptance Criteria: {{input.story.acceptance_criteria}}
+            Fixed Code: {{current.backend_fixed_acceptance.output}}
+            Action: Ensure previously passed criteria remain valid. No regression allowed during fixes.
+          output: regression_report
+
+        # 7. Update references
         - id: update_backend
           type: select
           condition_map:
+            - when: "{{current.backend_fixed_acceptance.output}} != null"
+              value: "{{current.backend_fixed_acceptance.output}}"
             - when: "{{current.backend_fixed.output}} != null"
               value: "{{current.backend_fixed.output}}"
             - default: "{{parent.backend_current.output}}"
@@ -162,14 +192,38 @@ workflow:
             - default: "{{parent.frontend_current.output}}"
           output: frontend_current
 
-    # ─── Step 6: Code Review (Deep Modules Check) ───
+    # ─── Step 6: Failure Escalation ───
+    - id: failure_escalation
+      agent: reviewer
+      condition: "{{steps.tdd_loop.iteration}} >= 5 and ({{steps.tdd_loop.output.qa_result.summary.has_critical_bugs}} == true or {{steps.tdd_loop.output.validate_acceptance.all_passed}} == false)"
+      input: |
+        Story: {{input.story}}
+        Current State: Backend ({{steps.tdd_loop.output.backend_current}}), Frontend ({{steps.tdd_loop.output.frontend_current}})
+        Failure Reason: Loop max_iterations (5) exceeded without satisfying tests or acceptance criteria.
+        Iteration History: QA Bugs: {{steps.tdd_loop.output.qa_result.bugs}}, Missing Acceptance: {{steps.tdd_loop.output.validate_acceptance.missing}}
+        Action: Provide a structured failure analysis.
+        Output JSON: { "issue_type": "", "recommended_action": "", "root_cause": "" }
+      output: escalation_report
+
+    # ─── Step 6.5: Human Escalation Review ───
+    - id: human_escalation_review
+      agent: human_review
+      condition: "{{steps.tdd_loop.iteration}} >= 5 and ({{steps.tdd_loop.output.qa_result.summary.has_critical_bugs}} == true or {{steps.tdd_loop.output.validate_acceptance.all_passed}} == false or {{steps.tdd_loop.output.verify_contract_compliance.compliant}} == false)"
+      approval_required: true
+      input: |
+        Escalation Report: {{steps.failure_escalation.output}}
+        Story Context: {{input.story}}
+        Action: System must not silently fail. Transfer control to human to resolve the escalation.
+      output: human_resolution
+
+    # ─── Step 7: Code Review (Deep Modules Check) ───
     - id: review_code
       agent: reviewer
       input: |
         Artifact Type: Code
         Backend: {{steps.tdd_loop.output.backend_current}}
         Frontend: {{steps.tdd_loop.output.frontend_current}}
-        Contracts: {{steps.active_contracts.output}}
+        Contracts: {{input.parsed_contracts}}
         Action: Verify Deep Modules. Did implementation bleed outside the bounded context?
       output: review_report
 

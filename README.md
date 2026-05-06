@@ -66,26 +66,34 @@ The pipeline stops for your input at critical junctures:
 ┌─────────────────────────────────────────────────────────────────┐
 │  PHASE 2: DEEP MODULE ARCHITECTURE                             │
 │                                                                 │
-│  🏗️ Architect → 📝 Artifact Parser (Extracts Service Interfaces)│
+│  🏗️ Architect → 📝 Artifact Parser (Story-Scoped Extraction)   │
 └─────────────────────────────────────────────────────────────────┘
                                     ↓
 ┌─────────────────────────────────────────────────────────────────┐
-│  PHASE 3: STORY EXECUTION (Autonomous TDD Loop)                │
+│  PHASE 3: STORY EXECUTION (Dependency-Aware TDD Loop)          │
 │                                                                 │
-│  For each story (parallel where possible):                      │
+│  For each READY story (Max 3 Parallel, Kanban status=="done"):  │
 │    ┌───────────────────────────────────────────────┐            │
 │    │  🧪 QA generates strict test plan FIRST       │            │
 │    │  ↓                                            │            │
 │    │  ⚙️ Backend + Frontend Implement to Interface │            │
 │    │  ↓                                            │            │
-│    │  🔁 TDD/Ralph Loop (Fix code until tests pass)│            │
+│    │  🔁 TDD Loop (Tests, Acceptance Gate, &       │            │
+│    │     Contract Verification)                    │            │
+│    │     - Max 5 iterations → Human Escalation     │            │
 │    │  ↓                                            │            │
 │    │  📝 Deep Module Review → 🔒 Security Scan     │            │
 │    └───────────────────────────────────────────────┘            │
 └─────────────────────────────────────────────────────────────────┘
                                     ↓
 ┌─────────────────────────────────────────────────────────────────┐
-│  PHASE 4: DEPLOYMENT & FINAL REVIEW (Human-Supervised)         │
+│  PHASE 4: CONTINUOUS ARCHITECTURE IMPROVEMENT                  │
+│                                                                 │
+│  🏗️ Architect analyzes codebase for shallow modules & coupling │
+└─────────────────────────────────────────────────────────────────┘
+                                    ↓
+┌─────────────────────────────────────────────────────────────────┐
+│  PHASE 5: DEPLOYMENT & FINAL REVIEW (Human-Supervised)         │
 │                                                                 │
 │  🚀 DevOps → 📦 Human Review Agent → 👤 FINAL REVIEW            │
 └─────────────────────────────────────────────────────────────────┘
@@ -246,7 +254,11 @@ and proposing deep module refactor options.
 ## ⚙️ Architecture Principles Enforced
 
 1. **Alignment First**: The system refuses to generate a PRD until a human answers the `grill_me` agent's open questions.
-2. **Deep Modules**: The `architect` defines strict interfaces. The `backend` implements them blindly.
-3. **Bounded Context (Smart Zone)**: During execution, the agent is only fed the current story and its specific interfaces, preventing context overflow.
-4. **TDD / Ralph Loop**: The `qa` agent writes tests based on acceptance criteria *before* implementation. The code is then recursively fixed until all tests pass.
-5. **No Horizontal Slices**: Planners are blocked from creating "DB phases." Every slice must be a full vertical feature.
+2. **Deep Modules**: The `architect` defines strict interfaces. The `backend` implements them blindly without making new design decisions.
+3. **Bounded Context (Smart Zone)**: During execution, the agent is only fed the current story and its specific parsed contracts. Full design inference is strictly blocked.
+4. **TDD / Ralph Loop**: The `qa` agent writes tests based on acceptance criteria *before* implementation.
+5. **Acceptance Criteria Hard Gate**: The TDD loop does not terminate silently. Code is explicitly refactored for missing acceptance criteria until 100% satisfied. Oscillation is prevented by actively verifying no regressions occur during fixes.
+6. **Strict Contract Compliance**: Implementations are independently verified against parsed API, DB, and Event contracts. Non-compliant code is rejected back into the fix loop, preventing silent architecture drift.
+7. **Failure Escalation**: Execution loops will not infinite-loop. Reaching max iterations triggers an automatic escalation report which halts the pipeline and requires a human review to unblock.
+8. **Dependency-Aware Parallelism**: Stories execute truly in parallel (throttled to a maximum of 3 concurrent stories) but ONLY when the Kanban board explicitly marks all prerequisite stories with `status == "done"`. Assumed completion is never relied upon.
+9. **No Horizontal Slices**: Planners are blocked from creating "DB phases." Every slice must be a full vertical feature.
